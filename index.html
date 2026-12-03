@@ -31,6 +31,9 @@ input{font:inherit;font-size:20px;width:100%;padding:12px;border-radius:10px;bor
 .big{font-size:min(40vw,260px);font-weight:900;text-shadow:0 6px 24px #000}.go{color:#ffd54a}
 .winb{font-size:min(9vw,64px);font-weight:900;background:#000c;padding:16px 28px;border-radius:16px;text-align:center}
 .row{display:flex;justify-content:center;flex-wrap:wrap}
+[hidden]{display:none!important}
+#cfg{background:#0e1a11;padding:10px;border-radius:10px;margin:8px 0;text-align:left}
+.cr{display:flex;gap:6px;align-items:center;margin:6px 0}.cr span{width:60px}.cr input{margin:0;width:auto;flex:1;min-width:0;padding:8px;font-size:18px}.cr .ch{flex:0 0 90px}.cr #tg{flex:0 0 110px}.cr small{opacity:.7}
 </style></head><body>
 <header id="hd"></header>
 <main><div id="lanes"></div><section id="panel"></section></main>
@@ -56,7 +59,7 @@ function lanes(){
   if(!built){built=true;$('#lanes').innerHTML=S.groups.map((g,i)=>`<div class="lane" id="l${i}"><div class="lbl"><b></b><small></small></div><div class="track"><i class="fin"></i><span class="horse">🐎</span></div></div>`).join('');}
   S.groups.forEach((g,i)=>{const l=$('#l'+i);
     l.querySelector('b').textContent=g.name;l.querySelector('small').textContent=g.count+'/'+S.cap;
-    l.querySelector('.horse').style.left=`calc((100% - 62px)*${g.progress})`;
+    const hz=l.querySelector('.horse');hz.style.left=`calc((100% - 62px)*${g.progress})`;hz.textContent=g.horse;
     l.classList.toggle('mine',!HOST&&!!me&&me.group===i);l.classList.toggle('win',S.winner===i);});
 }
 function setView(v,html){if(view!==v){view=v;$('#panel').innerHTML=html;return true}return false}
@@ -65,9 +68,9 @@ function panel(){
   const ph=S.phase;
   if(ph==='lobby')mine=0;
   if(HOST){
-    if(setView('host','<div class="row"><button id="bs">▶ 開始比賽</button><button id="br">↺ 重置（保留玩家）</button><button id="bc">清空玩家</button></div><p id="st"></p><div id="ros"></div>')){
+    if(setView('host','<div class="row"><button id="bs">▶ 開始比賽</button><button id="br">↺ 重置（保留玩家）</button><button id="bc">清空玩家</button><button id="bg">⚙ 設定</button></div><div id="cfg" hidden></div><p id="st"></p><div id="ros"></div>')){
       $('#bs').onclick=()=>admin('start');$('#br').onclick=()=>admin('reset');
-      $('#bc').onclick=()=>confirm('確定清空所有玩家？')&&admin('clear');}
+      $('#bc').onclick=()=>confirm('確定清空所有玩家？')&&admin('clear');$('#bg').onclick=toggleCfg;}
     $('#bs').disabled=ph!=='lobby'||!S.players.length;
     $('#st').textContent={lobby:'等待玩家加入… 目前 '+S.players.length+' 人',countdown:'倒數中…',racing:'比賽進行中！',finished:'比賽結束'}[ph];
     $('#ros').innerHTML=S.groups.map((g,i)=>`<div class="grp"><b>${esc(g.name)}</b>　${S.players.filter(p=>p.g===i).map(p=>esc(p.n)).join('、')||'<span class="dim">—</span>'}</div>`).join('');
@@ -118,10 +121,24 @@ async function join(){
   if(r.err){err=r.err;return panel();}
   me={id:r.id,group:sel,name};localStorage.setItem('me',JSON.stringify(me));err='';lanes();panel();
 }
-async function admin(action){
+function toggleCfg(){
+  const c=$('#cfg');if(!c.hidden){c.hidden=true;return;}
+  c.innerHTML='<datalist id="hs">'+['🐎','🦄','🐴','🐕','🐢','🐇','🐈','🦆','🐖','🦖','🚗','🐘'].map(e=>`<option value="${e}">`).join('')+'</datalist>'
+   +'<p><small>馬的圖案：可直接貼上任何表情符號，或清空後從清單選擇。僅限等待階段修改。</small></p>'
+   +S.groups.map((g,i)=>`<div class="cr"><span>賽道${i+1}</span><input class="cn" maxlength="8" value="${esc(g.name)}"><input class="ch" list="hs" maxlength="4" value="${esc(g.horse)}"></div>`).join('')
+   +`<div class="cr"><span>難度</span><input id="tg" type="number" min="10" max="5000" value="${S.target}"><small>每位組員平均點擊次數（滿10人全力點約1分鐘 ≈ 300）</small></div><button id="sv">儲存設定</button><p id="cm" class="err"></p>`;
+  c.hidden=false;$('#sv').onclick=saveCfg;
+}
+async function saveCfg(){
+  const r=await admin({action:'config',names:[...document.querySelectorAll('.cn')].map(x=>x.value),horses:[...document.querySelectorAll('.ch')].map(x=>x.value),target:+$('#tg').value});
+  $('#cm').textContent=r&&r.err?'':'✅ 已儲存';
+}
+async function admin(a){
+  const body=typeof a==='string'?{action:a}:a;
   if(!PIN)PIN=prompt('請輸入管理員 PIN')||'';
-  const r=await post('/admin',{pin:PIN,action});
-  if(r.err){alert(r.err);PIN='';sessionStorage.removeItem('pin');}else sessionStorage.setItem('pin',PIN);
+  const r=await post('/admin',{pin:PIN,...body});
+  if(r.err){alert(r.err);if(r.err.includes('PIN')){PIN='';sessionStorage.removeItem('pin');}}else sessionStorage.setItem('pin',PIN);
+  return r;
 }
 setInterval(async()=>{
   if(!pending||!me)return;const n=pending;pending=0;
