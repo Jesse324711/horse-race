@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>賽馬 PK</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,"Noto Sans TC",sans-serif;background:#16261a;color:#fff;-webkit-user-select:none;user-select:none;touch-action:manipulation}
+header{display:flex;gap:16px;align-items:center;padding:12px 16px;background:#0e1a11}
+h1{margin:0;font-size:24px}h2{margin:8px 0}
+#qr{background:#fff;padding:8px;border-radius:8px;line-height:0}
+code{background:#000;padding:2px 8px;border-radius:4px;word-break:break-all}
+#warn{color:#ffb84d;margin:4px 0}
+main{max-width:1000px;margin:0 auto;padding:8px 12px}
+.lane{display:flex;align-items:center;gap:8px;margin:6px 0;padding:2px;border-radius:10px}
+.lane.mine{outline:3px solid #ffd54a}.lane.win{background:#ffd54a55}
+.lbl{width:70px;text-align:center;line-height:1.2}.lbl small{display:block;opacity:.7}
+.track{position:relative;flex:1;height:54px;border-radius:8px;overflow:hidden;background:repeating-linear-gradient(90deg,#3d6b2f 0 40px,#356026 40px 80px)}
+.fin{position:absolute;right:0;top:0;bottom:0;width:14px;background:repeating-conic-gradient(#fff 0 25%,#000 0 50%) 0 0/14px 14px}
+.horse{position:absolute;top:3px;left:0;font-size:40px;transform:scaleX(-1);transition:left .15s linear}
+#panel{padding:12px 0;text-align:center}
+button{font:inherit;font-size:18px;padding:10px 18px;margin:4px;border:0;border-radius:10px;background:#2e7d32;color:#fff}
+button:disabled{opacity:.4}
+.g{display:block;width:100%;background:#26402b}.g.on{background:#f9a825;color:#000}
+input{font:inherit;font-size:20px;width:100%;padding:12px;border-radius:10px;border:0;margin:8px 0;text-align:center}
+.err{color:#ff8a80;min-height:1.4em}
+.grp{text-align:left;padding:4px 0;border-bottom:1px solid #fff2}.dim{opacity:.4}
+#tap{width:min(72vw,300px);height:min(72vw,300px);border-radius:50%;font-size:56px;font-weight:800;background:radial-gradient(#ffca28,#ef6c00);box-shadow:0 8px 0 #8d3b00;margin:12px 0}
+#tap:active{transform:translateY(6px);box-shadow:0 2px 0 #8d3b00}#tap.off{filter:grayscale(1);opacity:.5}
+#ov{position:fixed;inset:0;display:none;align-items:center;justify-content:center;pointer-events:none;z-index:9}
+.big{font-size:min(40vw,260px);font-weight:900;text-shadow:0 6px 24px #000}.go{color:#ffd54a}
+.winb{font-size:min(9vw,64px);font-weight:900;background:#000c;padding:16px 28px;border-radius:16px;text-align:center}
+.row{display:flex;justify-content:center;flex-wrap:wrap}
+</style></head><body>
+<header id="hd"></header>
+<main><div id="lanes"></div><section id="panel"></section></main>
+<div id="ov"></div>
+<script>
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const HOST=location.pathname.startsWith('/host');
+let S=null,off=0,pending=0,mine=0,sel=-1,err='',view='',built=false,racing=false;
+let me=null;try{me=JSON.parse(localStorage.getItem('me'))}catch{}
+let PIN=sessionStorage.getItem('pin')||'';
+const now=()=>Date.now()+off;
+const post=(u,b)=>fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b),keepalive:true}).then(r=>r.json()).catch(()=>({err:'連線失敗，請重試'}));
+
+if(HOST){
+  $('#hd').innerHTML='<div id="qr"></div><div><h1>🏁 賽馬 PK</h1><p>用手機掃描 QR Code 加入遊戲</p><code id="url"></code><p id="warn"></p></div>';
+  new QRCode($('#qr'),{text:location.origin+'/',width:150,height:150});
+  $('#url').textContent=location.origin+'/';
+  if(/^(localhost|127\.)/.test(location.hostname))$('#warn').textContent='⚠ 目前是 localhost，手機無法連入，請改用 server 顯示的區網 IP 開啟本頁';
+}else $('#hd').innerHTML='<h1>🏁 賽馬 PK</h1>';
+
+function lanes(){
+  if(!built){built=true;$('#lanes').innerHTML=S.groups.map((g,i)=>`<div class="lane" id="l${i}"><div class="lbl"><b></b><small></small></div><div class="track"><i class="fin"></i><span class="horse">🐎</span></div></div>`).join('');}
+  S.groups.forEach((g,i)=>{const l=$('#l'+i);
+    l.querySelector('b').textContent=g.name;l.querySelector('small').textContent=g.count+'/'+S.cap;
+    l.querySelector('.horse').style.left=`calc((100% - 62px)*${g.progress})`;
+    l.classList.toggle('mine',!HOST&&!!me&&me.group===i);l.classList.toggle('win',S.winner===i);});
+}
+function setView(v,html){if(view!==v){view=v;$('#panel').innerHTML=html;return true}return false}
+
+function panel(){
+  const ph=S.phase;
+  if(ph==='lobby')mine=0;
+  if(HOST){
+    if(setView('host','<div class="row"><button id="bs">▶ 開始比賽</button><button id="br">↺ 重置（保留玩家）</button><button id="bc">清空玩家</button></div><p id="st"></p><div id="ros"></div>')){
+      $('#bs').onclick=()=>admin('start');$('#br').onclick=()=>admin('reset');
+      $('#bc').onclick=()=>confirm('確定清空所有玩家？')&&admin('clear');}
+    $('#bs').disabled=ph!=='lobby'||!S.players.length;
+    $('#st').textContent={lobby:'等待玩家加入… 目前 '+S.players.length+' 人',countdown:'倒數中…',racing:'比賽進行中！',finished:'比賽結束'}[ph];
+    $('#ros').innerHTML=S.groups.map((g,i)=>`<div class="grp"><b>${esc(g.name)}</b>　${S.players.filter(p=>p.g===i).map(p=>esc(p.n)).join('、')||'<span class="dim">—</span>'}</div>`).join('');
+    return;
+  }
+  if(!me){
+    if(setView('join','<h2>選擇你的組別</h2><div id="gs"></div><input id="nm" maxlength="12" placeholder="輸入姓名" autocomplete="off"><button id="go">加入遊戲</button><p id="er" class="err"></p>')){
+      $('#gs').innerHTML=S.groups.map((g,i)=>`<button class="g" data-i="${i}"></button>`).join('');
+      $('#gs').onclick=e=>{const b=e.target.closest('.g');if(b&&!b.disabled){sel=+b.dataset.i;panel();}};
+      $('#go').onclick=join;}
+    document.querySelectorAll('.g').forEach(b=>{const i=+b.dataset.i,g=S.groups[i],full=g.count>=S.cap;
+      b.textContent=g.name+'（'+g.count+'/'+S.cap+'）'+(full?' 已滿':'');b.disabled=full;b.classList.toggle('on',sel===i);});
+    $('#er').textContent=ph!=='lobby'?'比賽已開始，無法加入':err;
+    return;
+  }
+  if(ph==='lobby'){
+    setView('wait','<h2>✅ 已加入</h2><p id="who"></p><p>等待主持人開始比賽…</p>');
+    $('#who').textContent=S.groups[me.group].name+'　'+me.name;
+    return;
+  }
+  if(setView('race','<button id="tap">點！</button><p id="cnt"></p>')){
+    $('#tap').onpointerdown=e=>{e.preventDefault();if(!racing)return;pending++;mine++;
+      navigator.vibrate&&navigator.vibrate(8);$('#cnt').textContent='已點擊 '+mine+' 次';};}
+  tapState();
+}
+function tapState(){
+  if(view!=='race')return;
+  const t=$('#tap');t.classList.toggle('off',!racing);
+  t.textContent=racing?'點！':(S.phase==='finished'?'結束':'準備…');
+}
+function ov(){
+  if(!S)return;
+  const t=S.cdEnd-now();let h='';
+  racing=S.phase==='racing'||(S.phase==='countdown'&&t<=0);
+  if(S.phase==='countdown')h=t>0?`<div class="big">${Math.ceil(t/1000)}</div>`:'<div class="big go">GO!</div>';
+  else if(S.phase==='racing'&&t>-900)h='<div class="big go">GO!</div>';
+  else if(S.phase==='finished'&&S.winner!=null){const w=S.groups[S.winner];
+    h=`<div class="winb">🏆 ${esc(w.name)} 獲勝！${!HOST&&me?(me.group===S.winner?'<br>你們贏了 🎉':''):''}</div>`;}
+  const o=$('#ov');if(o.dataset.k!==h){o.dataset.k=h;o.innerHTML=h;}
+  o.style.display=h?'flex':'none';
+  tapState();
+}
+async function join(){
+  const name=$('#nm').value.trim();
+  if(sel<0){err='請先選擇組別';return panel();}
+  if(!name){err='請輸入姓名';return panel();}
+  const r=await post('/join',{name,group:sel});
+  if(r.err){err=r.err;return panel();}
+  me={id:r.id,group:sel,name};localStorage.setItem('me',JSON.stringify(me));err='';lanes();panel();
+}
+async function admin(action){
+  if(!PIN)PIN=prompt('請輸入管理員 PIN')||'';
+  const r=await post('/admin',{pin:PIN,action});
+  if(r.err){alert(r.err);PIN='';sessionStorage.removeItem('pin');}else sessionStorage.setItem('pin',PIN);
+}
+setInterval(async()=>{
+  if(!pending||!me)return;const n=pending;pending=0;
+  const r=await post('/tap',{id:me.id,n});
+  if(r.gone){localStorage.removeItem('me');location.reload();}
+},100);
+setInterval(ov,100);
+
+new EventSource('/events').onmessage=e=>{
+  S=JSON.parse(e.data);off=S.now-Date.now();
+  if(me&&!HOST&&!S.players.some(p=>p.g===me.group&&p.n===me.name)&&S.phase==='lobby'){localStorage.removeItem('me');me=null;view='';}
+  lanes();panel();ov();
+};
+</script></body></html>
